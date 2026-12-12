@@ -8,9 +8,9 @@ import matplotlib.pyplot as plt
 import xgboost as xgb
 
 # start in 2012 so that elo has had some time
-TRAIN_START, TRAIN_END = 2012, 2019   
+TRAIN_START, TRAIN_END = 2012, 2021   
 # testing on years 2020 and 2021
-TEST_START, TEST_END = 2020, 2021                   
+TEST_START, TEST_END = 2022, 2025                   
 
 # input list so nothing else can slip in
 FEATURES = [
@@ -21,6 +21,10 @@ FEATURES = [
 game_table = pl.read_parquet("data/processed/game_table.parquet")
 train = game_table.filter(pl.col("season").is_between(TRAIN_START, TRAIN_END))
 val = game_table.filter(pl.col("season").is_between(TEST_START, TEST_END))
+
+# join the vegas column 
+baseline = pl.read_parquet("data/processed/baselines.parquet")
+val = val.join(baseline.select("game_id", "home_prob_vegas"), on="game_id")
 
 # splits up the data into testing and traing data
 X_train, y_train = train.select(FEATURES).to_numpy(), train["home_win"].to_numpy()
@@ -38,7 +42,7 @@ pred = model.predict_proba(X_test)[:, 1]
 gb = XGBClassifier(n_estimators=50, max_depth=2, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8)
 gb.fit(X_train, y_train)
 gb_pred = gb.predict_proba(X_test)[:, 1]
-
+'''
 print("Logisitc Regression")
 print("log loss:", log_loss(y_test, pred))
 print("Brier:", brier_score_loss(y_test, pred))
@@ -48,7 +52,32 @@ print("XGBoost:")
 print("log loss:", log_loss(y_test, gb_pred))
 print("Brier:", brier_score_loss(y_test, gb_pred))
 print("accuracy:", accuracy_score(y_test, gb_pred > 0.5))
+'''
 
+
+#printing out the comparsions between them, first putting them in a dict
+predictions = {
+    "Logistic Regression": pred,
+    "XGBoost": gb_pred,
+    "Elo": val['home_win_prob'].to_numpy(),
+    "Vegas": val["home_prob_vegas"].to_numpy(),
+    "Home baseline": [y_train.mean()] * len(y_test)
+}
+# finds each predictions log loss, brier score, and accuracy
+rows = []
+for name, p in predictions.items():
+    rows.append({
+        "model": name,
+        "log loss": log_loss(y_test,p),
+        "brier": brier_score_loss(y_test, p),
+        "accuracy": accuracy_score(y_test, [x > 0.5 for x in p]),  # checks each probability, if over .5 then taking home team win
+    })
+
+# sorts them by log loss and prints out the result 
+results = pl.DataFrame(rows).sort("log loss")
+print(results)
+
+# 
 gb.get_booster().feature_names = FEATURES
 plt.figure(figsize=(8,6))
 xgb.plot_importance(gb)
